@@ -24,7 +24,10 @@ COPY backend/app ./app
 # Build estático de React servido por FastAPI.
 COPY --from=frontend /frontend/dist ./app/static
 
-# Los CSV se montan/copian en /data/csv en el entorno (no van en la imagen por ser confidenciales).
+# Datos: los CSV se incluyen en la imagen (opción B) en /data/csv, que es DATA_DIR.
+# No están en git (.gitignore), solo en esta imagen privada.
+COPY csv/ /data/csv/
+
 EXPOSE 8000
 
 # Railway inyecta PORT; por defecto 8000.

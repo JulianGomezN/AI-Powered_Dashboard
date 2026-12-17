@@ -1,5 +1,6 @@
-# No incluir datos confidenciales ni artefactos pesados en la imagen.
-csv/
+# Los CSV (carpeta csv/) SÍ se incluyen en la imagen (opción B): son necesarios
+# en tiempo de ejecución. Siguen fuera de git por el .gitignore, así que no van
+# al repositorio, solo a la imagen privada de Railway.
 __MACOSX/
 *.pdf
 

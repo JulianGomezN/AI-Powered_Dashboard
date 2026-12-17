@@ -5,10 +5,16 @@ Trabaja sobre la tabla DuckDB `availability(ts TIMESTAMPTZ, visible_stores BIGIN
 
 Interpretación de datos (aprobada): `visible_stores` es una serie temporal agregada
 y continua = número de tiendas visibles muestreado cada 10s. NO son eventos por tienda.
+
+Concurrencia: FastAPI ejecuta los endpoints en un threadpool, así que varias
+peticiones pueden llegar a la vez. Una `DuckDBPyConnection` NO es segura si se usa
+desde varios hilos simultáneamente (provoca corrupción nativa / "Bus error"). Por eso
+cada consulta se serializa con un lock y usa su propio cursor.
 """
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime
 
 import duckdb
@@ -17,8 +23,25 @@ import duckdb
 class MetricsService:
     def __init__(self, con: duckdb.DuckDBPyConnection) -> None:
         self._con = con
+        self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ helpers
+    def _fetchone(self, sql: str, params: list | None = None):
+        with self._lock:
+            cur = self._con.cursor()
+            try:
+                return cur.execute(sql, params or []).fetchone()
+            finally:
+                cur.close()
+
+    def _fetchall(self, sql: str, params: list | None = None):
+        with self._lock:
+            cur = self._con.cursor()
+            try:
+                return cur.execute(sql, params or []).fetchall()
+            finally:
+                cur.close()
+
     def _where(self, frm: datetime | None, to: datetime | None) -> tuple[str, list]:
         clauses: list[str] = []
         params: list = []
@@ -33,33 +56,35 @@ class MetricsService:
 
     def data_range(self) -> dict:
         """Rango total disponible en los datos y conteo de puntos."""
-        row = self._con.execute(
-            "SELECT MIN(ts), MAX(ts), COUNT(*) FROM availability"
-        ).fetchone()
+        row = self._fetchone("SELECT MIN(ts), MAX(ts), COUNT(*) FROM availability")
+        if row is None:
+            return {"from": None, "to": None, "count": 0}
         return {"from": row[0], "to": row[1], "count": row[2]}
 
     # ------------------------------------------------------------------ summary
     def summary(self, frm: datetime | None = None, to: datetime | None = None) -> dict:
         """Valor actual (última lectura), max, min, avg y conteo en el rango."""
         where, params = self._where(frm, to)
-        agg = self._con.execute(
+        agg = self._fetchone(
             f"SELECT COUNT(*), MAX(visible_stores), MIN(visible_stores), "
             f"AVG(visible_stores) FROM availability{where}",
             params,
-        ).fetchone()
-        count = agg[0]
-        if count == 0:
-            return {
-                "count": 0, "current": None, "max": None, "min": None,
-                "avg": None, "current_ts": None,
-            }
-        latest = self._con.execute(
+        )
+        empty = {
+            "count": 0, "current": None, "max": None, "min": None,
+            "avg": None, "current_ts": None,
+        }
+        if agg is None or agg[0] == 0:
+            return empty
+        latest = self._fetchone(
             f"SELECT ts, visible_stores FROM availability{where} "
             f"ORDER BY ts DESC LIMIT 1",
             params,
-        ).fetchone()
+        )
+        if latest is None:
+            return empty
         return {
-            "count": count,
+            "count": agg[0],
             "current": int(latest[1]),
             "current_ts": latest[0],
             "max": int(agg[1]),
@@ -77,21 +102,21 @@ class MetricsService:
         """Serie temporal. granularity: raw | hour | day (promedio por bucket)."""
         where, params = self._where(frm, to)
         if granularity == "raw":
-            rows = self._con.execute(
+            rows = self._fetchall(
                 f"SELECT ts, visible_stores FROM availability{where} ORDER BY ts",
                 params,
-            ).fetchall()
+            )
             return [{"ts": r[0], "value": int(r[1])} for r in rows]
 
         if granularity not in ("hour", "day"):
             raise ValueError("granularity debe ser raw, hour o day")
 
-        rows = self._con.execute(
+        rows = self._fetchall(
             f"SELECT date_trunc('{granularity}', ts) AS bucket, "
             f"AVG(visible_stores) AS v FROM availability{where} "
             f"GROUP BY bucket ORDER BY bucket",
             params,
-        ).fetchall()
+        )
         return [{"ts": r[0], "value": round(float(r[1]), 2)} for r in rows]
 
     # -------------------------------------------------------------------- drops
@@ -108,7 +133,7 @@ class MetricsService:
         if threshold <= 0:
             raise ValueError("threshold debe ser > 0")
         where, params = self._where(frm, to)
-        rows = self._con.execute(
+        rows = self._fetchall(
             f"WITH ordered AS ("
             f"  SELECT ts, visible_stores, "
             f"         LAG(ts) OVER (ORDER BY ts) AS prev_ts, "
@@ -121,7 +146,7 @@ class MetricsService:
             f"  AND (CAST(prev_v AS DOUBLE) - visible_stores) / prev_v >= ? "
             f"ORDER BY ts",
             [*params, threshold],
-        ).fetchall()
+        )
         result = []
         for prev_ts, ts, prev_v, curr_v in rows:
             delta = int(prev_v) - int(curr_v)
@@ -140,12 +165,12 @@ class MetricsService:
         """Compara varios días (YYYY-MM-DD) alineados por hora-del-día (promedio)."""
         series: dict[str, list[dict]] = {}
         for day in days:
-            rows = self._con.execute(
+            rows = self._fetchall(
                 "SELECT EXTRACT(hour FROM ts) AS h, AVG(visible_stores) AS v "
                 "FROM availability "
                 "WHERE CAST(ts AS DATE) = CAST(? AS DATE) "
                 "GROUP BY h ORDER BY h",
                 [day],
-            ).fetchall()
+            )
             series[day] = [{"hour": int(r[0]), "value": round(float(r[1]), 2)} for r in rows]
         return series

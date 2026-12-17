@@ -35,7 +35,13 @@ async def lifespan(app: FastAPI):
     configure_logging()
     settings = get_settings()
     logger.info("Inicializando datos desde %s", settings.data_path)
-    state.initialize(settings)
+    try:
+        state.initialize(settings)
+    except Exception:  # noqa: BLE001
+        # No tumbar el arranque: el servidor debe abrir el puerto igualmente para
+        # que /health responda y el plataforma no marque 502. Si la carga de datos
+        # falla (p. ej. descarga), la app arranca con 0 puntos y se registra el error.
+        logger.exception("Fallo al inicializar los datos; la app arranca sin datos")
     yield
     state.close()
 

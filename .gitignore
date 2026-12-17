@@ -2,6 +2,13 @@
 /csv/
 __MACOSX/
 *.csv
+# Archivos comprimidos de datos (se suben a un enlace externo, no al repo)
+*.zip
+*.rar
+*.7z
+*.tar
+*.tar.gz
+*.tgz
 
 # Documento de la prueba (puede contener datos sensibles / clave de wifi)
 *.pdf

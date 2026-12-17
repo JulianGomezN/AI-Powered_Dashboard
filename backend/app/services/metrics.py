@@ -1,97 +1,73 @@
 """Capa de métricas: ÚNICO lugar donde se calculan las cifras.
 
 Tanto los endpoints del dashboard como las tools del chatbot usan estas funciones.
-Trabaja sobre la tabla DuckDB `availability(ts TIMESTAMPTZ, visible_stores BIGINT)`.
 
 Interpretación de datos (aprobada): `visible_stores` es una serie temporal agregada
 y continua = número de tiendas visibles muestreado cada 10s. NO son eventos por tienda.
 
-Concurrencia: FastAPI atiende los endpoints en un threadpool, así que varias peticiones
-llegan a la vez. Compartir una misma DuckDBPyConnection (o sus cursores) entre hilos NO es
-seguro en este build de DuckDB: provoca corrupción nativa ("Bus error" / "Segmentation
-fault"), incluso con un lock. La solución robusta es que **cada consulta abra su propia
-conexión de solo lectura** al fichero DuckDB en disco; abrir/cerrar es barato y no comparte
-estado nativo entre hilos.
+Diseño: los datos (~67k puntos) se mantienen en memoria como una lista ordenada de
+tuplas (ts, valor) y TODAS las métricas se calculan con Python puro. No se usa DuckDB en
+tiempo de petición. Motivo: usar DuckDB desde el threadpool de FastAPI (varias peticiones
+a la vez) provocaba fallos nativos ("Bus error" / "Segmentation fault"), tanto con una
+conexión compartida como abriendo una por consulta. Con estructuras Python inmutables, el
+acceso concurrente de solo lectura es intrínsecamente seguro.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
-
-import duckdb
+import bisect
+from collections import defaultdict
+from datetime import UTC, datetime
 
 
 class MetricsService:
-    def __init__(self, db_path: str) -> None:
-        self._db_path = db_path
+    def __init__(self, rows: list[tuple[datetime, int]]) -> None:
+        # Se asume rows ya ordenada ascendente por ts (lo garantiza el loader).
+        self._ts: list[datetime] = [r[0] for r in rows]
+        self._val: list[int] = [int(r[1]) for r in rows]
 
     # ------------------------------------------------------------------ helpers
-    def _fetchone(self, sql: str, params: list | None = None):
-        con = duckdb.connect(self._db_path, read_only=True)
-        try:
-            return con.execute(sql, params or []).fetchone()
-        finally:
-            con.close()
+    @staticmethod
+    def _as_utc(dt: datetime) -> datetime:
+        # Normaliza a aware-UTC para comparar de forma homogénea. Un datetime naive
+        # (p. ej. de un "2026-02-01") se interpreta como UTC.
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC)
 
-    def _fetchall(self, sql: str, params: list | None = None):
-        con = duckdb.connect(self._db_path, read_only=True)
-        try:
-            return con.execute(sql, params or []).fetchall()
-        finally:
-            con.close()
-
-    def _where(self, frm: datetime | None, to: datetime | None) -> tuple[str, list]:
-        # IMPORTANTE: no pasamos objetos datetime como parámetros bind. Hacerlo contra
-        # una columna TIMESTAMPTZ provocaba un fallo nativo (Segmentation fault) en el
-        # entorno de despliegue. En su lugar pasamos el timestamp como texto ISO y lo
-        # casteamos a TIMESTAMPTZ dentro del SQL, que es estable.
-        clauses: list[str] = []
-        params: list = []
+    def _slice(self, frm: datetime | None, to: datetime | None) -> tuple[int, int]:
+        """Índices [lo, hi) de los puntos dentro del rango [frm, to]."""
+        lo = 0
+        hi = len(self._ts)
         if frm is not None:
-            clauses.append("ts >= CAST(? AS TIMESTAMPTZ)")
-            params.append(frm.isoformat())
+            lo = bisect.bisect_left(self._ts, self._as_utc(frm))
         if to is not None:
-            clauses.append("ts <= CAST(? AS TIMESTAMPTZ)")
-            params.append(to.isoformat())
-        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        return where, params
+            hi = bisect.bisect_right(self._ts, self._as_utc(to))
+        return lo, hi
 
     def data_range(self) -> dict:
         """Rango total disponible en los datos y conteo de puntos."""
-        row = self._fetchone("SELECT MIN(ts), MAX(ts), COUNT(*) FROM availability")
-        if row is None:
+        if not self._ts:
             return {"from": None, "to": None, "count": 0}
-        return {"from": row[0], "to": row[1], "count": row[2]}
+        return {"from": self._ts[0], "to": self._ts[-1], "count": len(self._ts)}
 
     # ------------------------------------------------------------------ summary
     def summary(self, frm: datetime | None = None, to: datetime | None = None) -> dict:
-        """Valor actual (última lectura), max, min, avg y conteo en el rango."""
-        where, params = self._where(frm, to)
-        agg = self._fetchone(
-            f"SELECT COUNT(*), MAX(visible_stores), MIN(visible_stores), "
-            f"AVG(visible_stores) FROM availability{where}",
-            params,
-        )
-        empty = {
-            "count": 0, "current": None, "max": None, "min": None,
-            "avg": None, "current_ts": None,
-        }
-        if agg is None or agg[0] == 0:
-            return empty
-        latest = self._fetchone(
-            f"SELECT ts, visible_stores FROM availability{where} "
-            f"ORDER BY ts DESC LIMIT 1",
-            params,
-        )
-        if latest is None:
-            return empty
+        lo, hi = self._slice(frm, to)
+        count = hi - lo
+        if count <= 0:
+            return {
+                "count": 0, "current": None, "max": None, "min": None,
+                "avg": None, "current_ts": None,
+            }
+        window = self._val[lo:hi]
         return {
-            "count": agg[0],
-            "current": int(latest[1]),
-            "current_ts": latest[0],
-            "max": int(agg[1]),
-            "min": int(agg[2]),
-            "avg": round(float(agg[3]), 2),
+            "count": count,
+            "current": window[-1],
+            "current_ts": self._ts[hi - 1],
+            "max": max(window),
+            "min": min(window),
+            "avg": round(sum(window) / count, 2),
         }
 
     # --------------------------------------------------------------- timeseries
@@ -101,25 +77,26 @@ class MetricsService:
         to: datetime | None = None,
         granularity: str = "raw",
     ) -> list[dict]:
-        """Serie temporal. granularity: raw | hour | day (promedio por bucket)."""
-        where, params = self._where(frm, to)
+        lo, hi = self._slice(frm, to)
         if granularity == "raw":
-            rows = self._fetchall(
-                f"SELECT ts, visible_stores FROM availability{where} ORDER BY ts",
-                params,
-            )
-            return [{"ts": r[0], "value": int(r[1])} for r in rows]
+            return [{"ts": self._ts[i], "value": self._val[i]} for i in range(lo, hi)]
 
         if granularity not in ("hour", "day"):
             raise ValueError("granularity debe ser raw, hour o day")
 
-        rows = self._fetchall(
-            f"SELECT date_trunc('{granularity}', ts) AS bucket, "
-            f"AVG(visible_stores) AS v FROM availability{where} "
-            f"GROUP BY bucket ORDER BY bucket",
-            params,
-        )
-        return [{"ts": r[0], "value": round(float(r[1]), 2)} for r in rows]
+        buckets: dict[datetime, list[int]] = defaultdict(list)
+        for i in range(lo, hi):
+            t = self._ts[i]
+            if granularity == "hour":
+                key = t.replace(minute=0, second=0, microsecond=0)
+            else:  # day
+                key = t.replace(hour=0, minute=0, second=0, microsecond=0)
+            buckets[key].append(self._val[i])
+        out = []
+        for key in sorted(buckets):
+            vals = buckets[key]
+            out.append({"ts": key, "value": round(sum(vals) / len(vals), 2)})
+        return out
 
     # -------------------------------------------------------------------- drops
     def drops(
@@ -128,51 +105,40 @@ class MetricsService:
         to: datetime | None = None,
         threshold: float = 0.05,
     ) -> list[dict]:
-        """Caídas: pares consecutivos donde (prev - curr)/prev >= threshold.
-
-        threshold es una fracción (0.05 = 5%).
-        """
+        """Caídas: pares consecutivos donde (prev - curr)/prev >= threshold."""
         if threshold <= 0:
             raise ValueError("threshold debe ser > 0")
-        where, params = self._where(frm, to)
-        rows = self._fetchall(
-            f"WITH ordered AS ("
-            f"  SELECT ts, visible_stores, "
-            f"         LAG(ts) OVER (ORDER BY ts) AS prev_ts, "
-            f"         LAG(visible_stores) OVER (ORDER BY ts) AS prev_v "
-            f"  FROM availability{where}"
-            f") "
-            f"SELECT prev_ts, ts, prev_v, visible_stores "
-            f"FROM ordered "
-            f"WHERE prev_v IS NOT NULL AND prev_v > 0 "
-            f"  AND (CAST(prev_v AS DOUBLE) - visible_stores) / prev_v >= ? "
-            f"ORDER BY ts",
-            [*params, threshold],
-        )
+        lo, hi = self._slice(frm, to)
         result = []
-        for prev_ts, ts, prev_v, curr_v in rows:
-            delta = int(prev_v) - int(curr_v)
-            result.append({
-                "from_ts": prev_ts,
-                "to_ts": ts,
-                "prev_value": int(prev_v),
-                "value": int(curr_v),
-                "delta": delta,
-                "drop_pct": round(delta / int(prev_v) * 100, 2),
-            })
+        for i in range(lo + 1, hi):
+            prev_v = self._val[i - 1]
+            curr_v = self._val[i]
+            if prev_v > 0 and (prev_v - curr_v) / prev_v >= threshold:
+                delta = prev_v - curr_v
+                result.append({
+                    "from_ts": self._ts[i - 1],
+                    "to_ts": self._ts[i],
+                    "prev_value": prev_v,
+                    "value": curr_v,
+                    "delta": delta,
+                    "drop_pct": round(delta / prev_v * 100, 2),
+                })
         return result
 
     # ------------------------------------------------------------- compare days
     def compare_days(self, days: list[str]) -> dict:
         """Compara varios días (YYYY-MM-DD) alineados por hora-del-día (promedio)."""
+        wanted = set(days)
+        per_day_hour: dict[str, dict[int, list[int]]] = {d: defaultdict(list) for d in days}
+        for t, v in zip(self._ts, self._val, strict=True):
+            day_str = t.strftime("%Y-%m-%d")
+            if day_str in wanted:
+                per_day_hour[day_str][t.hour].append(v)
         series: dict[str, list[dict]] = {}
         for day in days:
-            rows = self._fetchall(
-                "SELECT EXTRACT(hour FROM ts) AS h, AVG(visible_stores) AS v "
-                "FROM availability "
-                "WHERE CAST(ts AS DATE) = CAST(? AS DATE) "
-                "GROUP BY h ORDER BY h",
-                [day],
-            )
-            series[day] = [{"hour": int(r[0]), "value": round(float(r[1]), 2)} for r in rows]
+            hours = per_day_hour[day]
+            series[day] = [
+                {"hour": h, "value": round(sum(hours[h]) / len(hours[h]), 2)}
+                for h in sorted(hours)
+            ]
         return series

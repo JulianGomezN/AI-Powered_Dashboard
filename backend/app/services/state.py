@@ -6,8 +6,6 @@ Se inicializa una vez al arranque (lifespan de FastAPI).
 from __future__ import annotations
 
 import logging
-import tempfile
-from pathlib import Path
 
 import duckdb
 
@@ -23,33 +21,31 @@ class AppState:
     def __init__(self) -> None:
         self.metrics: MetricsService | None = None
         self.data_points: int = 0
-        self._db_path: str | None = None
 
     def initialize(self, settings: Settings) -> None:
         # Si DATA_DIR está vacío y hay DATA_URL, descarga los CSV primero.
         ensure_data(settings.data_path, settings.data_url or None)
 
-        # Construimos la base en un fichero DuckDB en disco (no en memoria). Así cada
-        # consulta puede abrir su propia conexión de solo lectura desde cualquier hilo
-        # sin compartir estado nativo (evita Bus error / Segmentation fault).
-        db_path = str(Path(tempfile.gettempdir()) / "availability.duckdb")
-        Path(db_path).unlink(missing_ok=True)
-
-        con = duckdb.connect(db_path)
+        # Usamos DuckDB SOLO para parsear/limpiar los CSV una vez (en memoria), extraemos
+        # las filas a estructuras Python y cerramos la conexión. A partir de ahí, las
+        # métricas se calculan en Python puro: nada de DuckDB en tiempo de petición, lo
+        # que evita los fallos nativos (Bus error / Segmentation fault) bajo concurrencia.
+        con = duckdb.connect(database=":memory:")
         try:
-            self.data_points = load_into_duckdb(con, settings.data_path)
+            load_into_duckdb(con, settings.data_path)
+            rows = con.execute(
+                "SELECT ts, visible_stores FROM availability ORDER BY ts"
+            ).fetchall()
         finally:
-            con.close()  # cerramos el escritor; las lecturas abren conexiones nuevas
+            con.close()
 
-        self._db_path = db_path
-        self.metrics = MetricsService(db_path)
+        data = [(r[0], int(r[1])) for r in rows]
+        self.data_points = len(data)
+        self.metrics = MetricsService(data)
         logger.info("AppState inicializado con %d puntos de datos", self.data_points)
 
     def close(self) -> None:
         self.metrics = None
-        if self._db_path:
-            Path(self._db_path).unlink(missing_ok=True)
-            self._db_path = None
 
 
 state = AppState()

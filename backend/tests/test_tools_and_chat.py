@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-import duckdb
 import pytest
 
 from app.llm.provider import LLMProvider, LLMResult
@@ -16,10 +15,7 @@ TZ = timezone(timedelta(hours=-5))
 
 
 @pytest.fixture
-def metrics(tmp_path):
-    db_path = str(tmp_path / "test.duckdb")
-    c = duckdb.connect(db_path)
-    c.execute("CREATE TABLE availability (ts TIMESTAMPTZ, visible_stores BIGINT)")
+def metrics():
     base = datetime(2026, 2, 2, 8, 0, 0, tzinfo=TZ)
     data = [
         (base, 100),
@@ -27,9 +23,7 @@ def metrics(tmp_path):
         (base + timedelta(seconds=20), 80),  # caída
         (base + timedelta(seconds=30), 300),
     ]
-    c.executemany("INSERT INTO availability VALUES (?, ?)", data)
-    c.close()
-    return MetricsService(db_path)
+    return MetricsService(data)
 
 
 class _NoLLM(LLMProvider):

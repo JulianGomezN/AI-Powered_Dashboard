@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-import duckdb
 import pytest
 
 from app.services.metrics import MetricsService
@@ -13,21 +12,15 @@ TZ = timezone(timedelta(hours=-5))
 
 
 @pytest.fixture
-def con(tmp_path):
-    db_path = str(tmp_path / "test.duckdb")
-    c = duckdb.connect(db_path)
-    c.execute("CREATE TABLE availability (ts TIMESTAMPTZ, visible_stores BIGINT)")
+def con():
     # Serie conocida: 100, 120, 90 (caída), 200
     base = datetime(2026, 2, 1, 6, 0, 0, tzinfo=TZ)
-    data = [
+    return [
         (base, 100),
         (base + timedelta(seconds=10), 120),
         (base + timedelta(seconds=20), 90),
         (base + timedelta(seconds=30), 200),
     ]
-    c.executemany("INSERT INTO availability VALUES (?, ?)", data)
-    c.close()
-    return db_path
 
 
 def test_summary(con):

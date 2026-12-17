@@ -1,9 +1,9 @@
 """Verifica que MetricsService es seguro bajo acceso concurrente.
 
-Antes del arreglo (lock + cursor por consulta), varios hilos usando la misma
-DuckDBPyConnection a la vez provocaban corrupción nativa ("Bus error"). Este test
-dispara muchas consultas mezcladas en paralelo y comprueba que todas devuelven
-resultados correctos sin fallar.
+MetricsService calcula en Python puro sobre listas inmutables en memoria (sin DuckDB en
+tiempo de petición), por lo que el acceso concurrente de solo lectura es seguro. Este test
+dispara muchas consultas mezcladas en paralelo y comprueba que todas devuelven resultados
+correctos sin fallar.
 """
 
 from __future__ import annotations
@@ -12,26 +12,19 @@ import random
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-import duckdb
-
 from app.services.metrics import MetricsService
 
 TZ = timezone(timedelta(hours=-5))
 
 
-def _build_metrics(tmp_path) -> MetricsService:
-    db_path = str(tmp_path / "conc.duckdb")
-    con = duckdb.connect(db_path)
-    con.execute("CREATE TABLE availability (ts TIMESTAMPTZ, visible_stores BIGINT)")
+def _build_metrics() -> MetricsService:
     base = datetime(2026, 2, 1, 6, 0, 0, tzinfo=TZ)
     rows = [(base + timedelta(seconds=10 * i), 100 + (i % 50)) for i in range(5000)]
-    con.executemany("INSERT INTO availability VALUES (?, ?)", rows)
-    con.close()
-    return MetricsService(db_path)
+    return MetricsService(rows)
 
 
-def test_concurrent_queries_do_not_crash(tmp_path):
-    metrics = _build_metrics(tmp_path)
+def test_concurrent_queries_do_not_crash():
+    metrics = _build_metrics()
 
     def worker(n: int):
         choice = n % 4

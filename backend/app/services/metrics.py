@@ -41,14 +41,18 @@ class MetricsService:
             con.close()
 
     def _where(self, frm: datetime | None, to: datetime | None) -> tuple[str, list]:
+        # IMPORTANTE: no pasamos objetos datetime como parámetros bind. Hacerlo contra
+        # una columna TIMESTAMPTZ provocaba un fallo nativo (Segmentation fault) en el
+        # entorno de despliegue. En su lugar pasamos el timestamp como texto ISO y lo
+        # casteamos a TIMESTAMPTZ dentro del SQL, que es estable.
         clauses: list[str] = []
         params: list = []
         if frm is not None:
-            clauses.append("ts >= ?")
-            params.append(frm)
+            clauses.append("ts >= CAST(? AS TIMESTAMPTZ)")
+            params.append(frm.isoformat())
         if to is not None:
-            clauses.append("ts <= ?")
-            params.append(to)
+            clauses.append("ts <= CAST(? AS TIMESTAMPTZ)")
+            params.append(to.isoformat())
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         return where, params
 

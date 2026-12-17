@@ -29,12 +29,9 @@ COPY backend/app ./app
 # Build estático de React servido por FastAPI.
 COPY --from=frontend /frontend/dist ./app/static
 
-# Datos: los CSV se copian a /data/csv (= DATA_DIR) desde el contexto de build.
-# Los CSV NO están en git (.gitignore) ni en GitHub (repo público). Por eso el
-# despliegue se hace con `railway up` desde la máquina local, cuyo contexto SÍ
-# contiene la carpeta csv/. Un build disparado desde GitHub fallaría aquí a
-# propósito, porque esos datos no deben vivir en el repositorio público.
-COPY csv/ /data/csv/
+# Datos: los CSV NO se incluyen en la imagen (son confidenciales y el repo es
+# público). En Railway se montan en un volumen persistente en /data, de modo que
+# DATA_DIR=/data/csv los encuentra en tiempo de ejecución. Ver README (despliegue).
 
 EXPOSE 8000
 

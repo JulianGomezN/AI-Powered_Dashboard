@@ -1,6 +1,6 @@
-# La carpeta csv/ NO se excluye aquí: debe entrar en la imagen cuando se construye
-# con `railway up` desde la máquina local. Sigue fuera de git (.gitignore), así que
-# no llega al repositorio público, solo a la imagen privada de Railway.
+# No incluir datos confidenciales ni artefactos pesados en la imagen.
+# Los CSV se sirven desde un volumen de Railway montado en /data, no desde la imagen.
+csv/
 __MACOSX/
 *.pdf
 

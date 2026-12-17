@@ -163,33 +163,24 @@ El `Dockerfile` (en la raíz) es multietapa: compila el frontend (Node) y lo cop
 de FastAPI (Python), que lo sirve junto a la API. `railway.json` / `railway.toml` definen el build por
 Dockerfile y el healthcheck en `/health`.
 
-Como el repositorio es **público**, los CSV no se versionan (datos potencialmente
-confidenciales). Por eso el despliegue se hace con **`railway up` desde la máquina local**:
-el contexto de build local sí contiene la carpeta `csv/`, que el Dockerfile copia a
-`DATA_DIR` (`/data/csv`). Los datos quedan solo en la imagen privada de Railway, nunca en
-GitHub.
+Como el repositorio es **público**, los CSV no se versionan ni se incluyen en la imagen
+(datos potencialmente confidenciales). En su lugar se sirven desde un **volumen persistente
+de Railway** montado en `/data`, de modo que `DATA_DIR=/data/csv` los encuentra en runtime.
 
 Pasos:
 
-```bash
-# 1. Instalar y autenticar la CLI de Railway (una vez)
-npm i -g @railway/cli
-railway login
+1. **Crear el servicio** en Railway desde el repo de GitHub (build por Dockerfile; lo
+   definen `railway.json` / `railway.toml`).
+2. **Variables de entorno** (Settings → Variables):
+   `GEMINI_API_KEY=<tu clave>`, `GEMINI_MODEL=gemini-1.5-flash`, `DATA_DIR=/data/csv`.
+3. **Crear un volumen** (Settings → Volumes → New Volume) con mount path `/data`.
+4. **Poblar el volumen** con los 201 CSV (una sola vez). Opciones:
+   - Con la CLI: `railway ssh` al servicio y copiar los archivos a `/data/csv`, o
+   - montar temporalmente un paso que descargue/copie los datos al volumen.
+5. **Verificar**: `GET /health` debe devolver `data_points` > 0 (p. ej. 67141).
 
-# 2. Enlazar el proyecto/servicio de Railway
-cd <raíz-del-repo>
-railway link
-
-# 3. Configurar variables de entorno en el dashboard de Railway:
-#    GEMINI_API_KEY=<tu clave>   GEMINI_MODEL=gemini-1.5-flash   DATA_DIR=/data/csv
-
-# 4. Desplegar desde local (sube el contexto que incluye csv/)
-railway up
-```
-
-El healthcheck espera 200 en `/health`. Verifica que `data_points` sea > 0 en la
-respuesta de `/health`. Nota: no conviene disparar el build desde GitHub (allí no hay
-CSV); usa siempre `railway up`.
+El healthcheck espera 200 en `/health`. El primer deploy puede arrancar con el dashboard
+vacío hasta que el volumen tenga los CSV; tras poblarlo, reinicia el servicio.
 
 ---
 

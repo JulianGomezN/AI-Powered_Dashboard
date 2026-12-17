@@ -1,0 +1,151 @@
+"""Capa de métricas: ÚNICO lugar donde se calculan las cifras.
+
+Tanto los endpoints del dashboard como las tools del chatbot usan estas funciones.
+Trabaja sobre la tabla DuckDB `availability(ts TIMESTAMPTZ, visible_stores BIGINT)`.
+
+Interpretación de datos (aprobada): `visible_stores` es una serie temporal agregada
+y continua = número de tiendas visibles muestreado cada 10s. NO son eventos por tienda.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import duckdb
+
+
+class MetricsService:
+    def __init__(self, con: duckdb.DuckDBPyConnection) -> None:
+        self._con = con
+
+    # ------------------------------------------------------------------ helpers
+    def _where(self, frm: datetime | None, to: datetime | None) -> tuple[str, list]:
+        clauses: list[str] = []
+        params: list = []
+        if frm is not None:
+            clauses.append("ts >= ?")
+            params.append(frm)
+        if to is not None:
+            clauses.append("ts <= ?")
+            params.append(to)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        return where, params
+
+    def data_range(self) -> dict:
+        """Rango total disponible en los datos y conteo de puntos."""
+        row = self._con.execute(
+            "SELECT MIN(ts), MAX(ts), COUNT(*) FROM availability"
+        ).fetchone()
+        return {"from": row[0], "to": row[1], "count": row[2]}
+
+    # ------------------------------------------------------------------ summary
+    def summary(self, frm: datetime | None = None, to: datetime | None = None) -> dict:
+        """Valor actual (última lectura), max, min, avg y conteo en el rango."""
+        where, params = self._where(frm, to)
+        agg = self._con.execute(
+            f"SELECT COUNT(*), MAX(visible_stores), MIN(visible_stores), "
+            f"AVG(visible_stores) FROM availability{where}",
+            params,
+        ).fetchone()
+        count = agg[0]
+        if count == 0:
+            return {
+                "count": 0, "current": None, "max": None, "min": None,
+                "avg": None, "current_ts": None,
+            }
+        latest = self._con.execute(
+            f"SELECT ts, visible_stores FROM availability{where} "
+            f"ORDER BY ts DESC LIMIT 1",
+            params,
+        ).fetchone()
+        return {
+            "count": count,
+            "current": int(latest[1]),
+            "current_ts": latest[0],
+            "max": int(agg[1]),
+            "min": int(agg[2]),
+            "avg": round(float(agg[3]), 2),
+        }
+
+    # --------------------------------------------------------------- timeseries
+    def timeseries(
+        self,
+        frm: datetime | None = None,
+        to: datetime | None = None,
+        granularity: str = "raw",
+    ) -> list[dict]:
+        """Serie temporal. granularity: raw | hour | day (promedio por bucket)."""
+        where, params = self._where(frm, to)
+        if granularity == "raw":
+            rows = self._con.execute(
+                f"SELECT ts, visible_stores FROM availability{where} ORDER BY ts",
+                params,
+            ).fetchall()
+            return [{"ts": r[0], "value": int(r[1])} for r in rows]
+
+        if granularity not in ("hour", "day"):
+            raise ValueError("granularity debe ser raw, hour o day")
+
+        rows = self._con.execute(
+            f"SELECT date_trunc('{granularity}', ts) AS bucket, "
+            f"AVG(visible_stores) AS v FROM availability{where} "
+            f"GROUP BY bucket ORDER BY bucket",
+            params,
+        ).fetchall()
+        return [{"ts": r[0], "value": round(float(r[1]), 2)} for r in rows]
+
+    # -------------------------------------------------------------------- drops
+    def drops(
+        self,
+        frm: datetime | None = None,
+        to: datetime | None = None,
+        threshold: float = 0.05,
+    ) -> list[dict]:
+        """Caídas: pares consecutivos donde (prev - curr)/prev >= threshold.
+
+        threshold es una fracción (0.05 = 5%).
+        """
+        if threshold <= 0:
+            raise ValueError("threshold debe ser > 0")
+        where, params = self._where(frm, to)
+        rows = self._con.execute(
+            f"WITH ordered AS ("
+            f"  SELECT ts, visible_stores, "
+            f"         LAG(ts) OVER (ORDER BY ts) AS prev_ts, "
+            f"         LAG(visible_stores) OVER (ORDER BY ts) AS prev_v "
+            f"  FROM availability{where}"
+            f") "
+            f"SELECT prev_ts, ts, prev_v, visible_stores "
+            f"FROM ordered "
+            f"WHERE prev_v IS NOT NULL AND prev_v > 0 "
+            f"  AND (CAST(prev_v AS DOUBLE) - visible_stores) / prev_v >= ? "
+            f"ORDER BY ts",
+            [*params, threshold],
+        ).fetchall()
+        result = []
+        for prev_ts, ts, prev_v, curr_v in rows:
+            delta = int(prev_v) - int(curr_v)
+            result.append({
+                "from_ts": prev_ts,
+                "to_ts": ts,
+                "prev_value": int(prev_v),
+                "value": int(curr_v),
+                "delta": delta,
+                "drop_pct": round(delta / int(prev_v) * 100, 2),
+            })
+        return result
+
+    # ------------------------------------------------------------- compare days
+    def compare_days(self, days: list[str]) -> dict:
+        """Compara varios días (YYYY-MM-DD) alineados por hora-del-día (promedio)."""
+        series: dict[str, list[dict]] = {}
+        for day in days:
+            rows = self._con.execute(
+                "SELECT EXTRACT(hour FROM ts) AS h, AVG(visible_stores) AS v "
+                "FROM availability "
+                "WHERE CAST(ts AS DATE) = CAST(? AS DATE) "
+                "GROUP BY h ORDER BY h",
+                [day],
+            ).fetchall()
+            series[day] = [{"hour": int(r[0]), "value": round(float(r[1]), 2)} for r in rows]
+        return series

@@ -1,0 +1,45 @@
+# === Datos confidenciales: NO subir los CSV al repo ===
+/csv/
+__MACOSX/
+*.csv
+
+# Documento de la prueba (puede contener datos sensibles / clave de wifi)
+*.pdf
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+*.duckdb
+*.duckdb.wal
+
+# === Node / Frontend ===
+node_modules/
+frontend/dist/
+backend/app/static/
+.vite/
+*.local
+
+# === Entorno / secretos ===
+.env
+.env.*
+!.env.example
+
+# === Sistema / editor ===
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+exploration_output/
+
+# Archivos temporales de desarrollo / scratch
+*.tsbuildinfo
+backend/*.txt
+frontend/*.txt

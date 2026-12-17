@@ -1,0 +1,26 @@
+# No incluir datos confidenciales ni artefactos pesados en la imagen.
+csv/
+__MACOSX/
+*.pdf
+
+# Python
+backend/.venv/
+**/__pycache__/
+**/*.pyc
+backend/.ruff_cache/
+backend/.pytest_cache/
+backend/*.log
+backend/exploration_output/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/*.log
+
+# Git / editor
+.git/
+.vscode/
+.idea/
+.env
+.env.*
+!.env.example

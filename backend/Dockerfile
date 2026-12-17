@@ -24,8 +24,11 @@ COPY backend/app ./app
 # Build estático de React servido por FastAPI.
 COPY --from=frontend /frontend/dist ./app/static
 
-# Datos: los CSV se incluyen en la imagen (opción B) en /data/csv, que es DATA_DIR.
-# No están en git (.gitignore), solo en esta imagen privada.
+# Datos: los CSV se copian a /data/csv (= DATA_DIR) desde el contexto de build.
+# Los CSV NO están en git (.gitignore) ni en GitHub (repo público). Por eso el
+# despliegue se hace con `railway up` desde la máquina local, cuyo contexto SÍ
+# contiene la carpeta csv/. Un build disparado desde GitHub fallaría aquí a
+# propósito, porque esos datos no deben vivir en el repositorio público.
 COPY csv/ /data/csv/
 
 EXPOSE 8000

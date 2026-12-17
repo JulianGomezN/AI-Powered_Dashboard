@@ -1,6 +1,6 @@
-# Los CSV (carpeta csv/) SÍ se incluyen en la imagen (opción B): son necesarios
-# en tiempo de ejecución. Siguen fuera de git por el .gitignore, así que no van
-# al repositorio, solo a la imagen privada de Railway.
+# La carpeta csv/ NO se excluye aquí: debe entrar en la imagen cuando se construye
+# con `railway up` desde la máquina local. Sigue fuera de git (.gitignore), así que
+# no llega al repositorio público, solo a la imagen privada de Railway.
 __MACOSX/
 *.pdf
 

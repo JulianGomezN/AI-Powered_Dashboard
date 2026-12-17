@@ -163,13 +163,33 @@ El `backend/Dockerfile` es multietapa: compila el frontend (Node) y lo copia al 
 de FastAPI (Python), que lo sirve junto a la API. `railway.json` define el build por
 Dockerfile y el healthcheck en `/health`.
 
+Como el repositorio es **público**, los CSV no se versionan (datos potencialmente
+confidenciales). Por eso el despliegue se hace con **`railway up` desde la máquina local**:
+el contexto de build local sí contiene la carpeta `csv/`, que el Dockerfile copia a
+`DATA_DIR` (`/data/csv`). Los datos quedan solo en la imagen privada de Railway, nunca en
+GitHub.
+
 Pasos:
 
-1. Crear proyecto en Railway desde el repo.
-2. Configurar las variables de entorno (al menos `GEMINI_API_KEY` si se quiere el LLM; el
-   resto tiene defaults).
-3. Proveer los CSV en `DATA_DIR` (volumen o carpeta montada; no van en la imagen).
-4. Deploy. El healthcheck espera 200 en `/health`.
+```bash
+# 1. Instalar y autenticar la CLI de Railway (una vez)
+npm i -g @railway/cli
+railway login
+
+# 2. Enlazar el proyecto/servicio de Railway
+cd <raíz-del-repo>
+railway link
+
+# 3. Configurar variables de entorno en el dashboard de Railway:
+#    GEMINI_API_KEY=<tu clave>   GEMINI_MODEL=gemini-1.5-flash   DATA_DIR=/data/csv
+
+# 4. Desplegar desde local (sube el contexto que incluye csv/)
+railway up
+```
+
+El healthcheck espera 200 en `/health`. Verifica que `data_points` sea > 0 en la
+respuesta de `/health`. Nota: no conviene disparar el build desde GitHub (allí no hay
+CSV); usa siempre `railway up`.
 
 ---
 

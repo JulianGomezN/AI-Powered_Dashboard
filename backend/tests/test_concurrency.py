@@ -19,17 +19,19 @@ from app.services.metrics import MetricsService
 TZ = timezone(timedelta(hours=-5))
 
 
-def _build_metrics() -> MetricsService:
-    con = duckdb.connect(":memory:")
+def _build_metrics(tmp_path) -> MetricsService:
+    db_path = str(tmp_path / "conc.duckdb")
+    con = duckdb.connect(db_path)
     con.execute("CREATE TABLE availability (ts TIMESTAMPTZ, visible_stores BIGINT)")
     base = datetime(2026, 2, 1, 6, 0, 0, tzinfo=TZ)
     rows = [(base + timedelta(seconds=10 * i), 100 + (i % 50)) for i in range(5000)]
     con.executemany("INSERT INTO availability VALUES (?, ?)", rows)
-    return MetricsService(con)
+    con.close()
+    return MetricsService(db_path)
 
 
-def test_concurrent_queries_do_not_crash():
-    metrics = _build_metrics()
+def test_concurrent_queries_do_not_crash(tmp_path):
+    metrics = _build_metrics(tmp_path)
 
     def worker(n: int):
         choice = n % 4

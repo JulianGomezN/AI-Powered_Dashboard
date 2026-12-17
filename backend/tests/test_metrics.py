@@ -13,8 +13,9 @@ TZ = timezone(timedelta(hours=-5))
 
 
 @pytest.fixture
-def con():
-    c = duckdb.connect(":memory:")
+def con(tmp_path):
+    db_path = str(tmp_path / "test.duckdb")
+    c = duckdb.connect(db_path)
     c.execute("CREATE TABLE availability (ts TIMESTAMPTZ, visible_stores BIGINT)")
     # Serie conocida: 100, 120, 90 (caída), 200
     base = datetime(2026, 2, 1, 6, 0, 0, tzinfo=TZ)
@@ -25,7 +26,8 @@ def con():
         (base + timedelta(seconds=30), 200),
     ]
     c.executemany("INSERT INTO availability VALUES (?, ?)", data)
-    return c
+    c.close()
+    return db_path
 
 
 def test_summary(con):

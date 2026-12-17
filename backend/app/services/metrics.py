@@ -6,41 +6,39 @@ Trabaja sobre la tabla DuckDB `availability(ts TIMESTAMPTZ, visible_stores BIGIN
 Interpretación de datos (aprobada): `visible_stores` es una serie temporal agregada
 y continua = número de tiendas visibles muestreado cada 10s. NO son eventos por tienda.
 
-Concurrencia: FastAPI ejecuta los endpoints en un threadpool, así que varias
-peticiones pueden llegar a la vez. Una `DuckDBPyConnection` NO es segura si se usa
-desde varios hilos simultáneamente (provoca corrupción nativa / "Bus error"). Por eso
-cada consulta se serializa con un lock y usa su propio cursor.
+Concurrencia: FastAPI atiende los endpoints en un threadpool, así que varias peticiones
+llegan a la vez. Compartir una misma DuckDBPyConnection (o sus cursores) entre hilos NO es
+seguro en este build de DuckDB: provoca corrupción nativa ("Bus error" / "Segmentation
+fault"), incluso con un lock. La solución robusta es que **cada consulta abra su propia
+conexión de solo lectura** al fichero DuckDB en disco; abrir/cerrar es barato y no comparte
+estado nativo entre hilos.
 """
 
 from __future__ import annotations
 
-import threading
 from datetime import datetime
 
 import duckdb
 
 
 class MetricsService:
-    def __init__(self, con: duckdb.DuckDBPyConnection) -> None:
-        self._con = con
-        self._lock = threading.Lock()
+    def __init__(self, db_path: str) -> None:
+        self._db_path = db_path
 
     # ------------------------------------------------------------------ helpers
     def _fetchone(self, sql: str, params: list | None = None):
-        with self._lock:
-            cur = self._con.cursor()
-            try:
-                return cur.execute(sql, params or []).fetchone()
-            finally:
-                cur.close()
+        con = duckdb.connect(self._db_path, read_only=True)
+        try:
+            return con.execute(sql, params or []).fetchone()
+        finally:
+            con.close()
 
     def _fetchall(self, sql: str, params: list | None = None):
-        with self._lock:
-            cur = self._con.cursor()
-            try:
-                return cur.execute(sql, params or []).fetchall()
-            finally:
-                cur.close()
+        con = duckdb.connect(self._db_path, read_only=True)
+        try:
+            return con.execute(sql, params or []).fetchall()
+        finally:
+            con.close()
 
     def _where(self, frm: datetime | None, to: datetime | None) -> tuple[str, list]:
         clauses: list[str] = []

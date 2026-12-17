@@ -48,5 +48,6 @@ exploration_output/
 
 # Archivos temporales de desarrollo / scratch
 *.tsbuildinfo
+*.out
 backend/*.txt
 frontend/*.txt

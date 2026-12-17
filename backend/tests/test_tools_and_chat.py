@@ -16,8 +16,9 @@ TZ = timezone(timedelta(hours=-5))
 
 
 @pytest.fixture
-def metrics():
-    c = duckdb.connect(":memory:")
+def metrics(tmp_path):
+    db_path = str(tmp_path / "test.duckdb")
+    c = duckdb.connect(db_path)
     c.execute("CREATE TABLE availability (ts TIMESTAMPTZ, visible_stores BIGINT)")
     base = datetime(2026, 2, 2, 8, 0, 0, tzinfo=TZ)
     data = [
@@ -27,7 +28,8 @@ def metrics():
         (base + timedelta(seconds=30), 300),
     ]
     c.executemany("INSERT INTO availability VALUES (?, ?)", data)
-    return MetricsService(c)
+    c.close()
+    return MetricsService(db_path)
 
 
 class _NoLLM(LLMProvider):

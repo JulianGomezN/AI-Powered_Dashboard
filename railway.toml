@@ -1,0 +1,13 @@
+# Config de Railway. Fuerza el uso del Dockerfile multietapa en backend/Dockerfile
+# en lugar de la autodetección (Railpack/Nixpacks), que no sabe construir este
+# proyecto de dos partes (frontend + backend) ni copiar los CSV.
+
+[build]
+builder = "dockerfile"
+dockerfilePath = "backend/Dockerfile"
+
+[deploy]
+startCommand = "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"
+healthcheckPath = "/health"
+healthcheckTimeout = 120
+restartPolicyType = "on_failure"

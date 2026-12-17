@@ -1,3 +1,8 @@
+# Dockerfile en la RAÍZ del repo: el contexto de build es la raíz, así que las
+# rutas de COPY (backend/..., frontend/..., csv/...) resuelven correctamente.
+# (Antes estaba en backend/ y Railway tomaba backend/ como contexto, por lo que
+# no encontraba ni backend/requirements.txt ni csv/.)
+
 # === Etapa 1: build del frontend React ===
 FROM node:22-slim AS frontend
 WORKDIR /frontend

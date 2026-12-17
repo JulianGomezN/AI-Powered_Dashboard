@@ -159,8 +159,8 @@ Ver `.env.example`. Resumen:
 
 ## Despliegue (Railway, un solo servicio)
 
-El `backend/Dockerfile` es multietapa: compila el frontend (Node) y lo copia al runtime
-de FastAPI (Python), que lo sirve junto a la API. `railway.json` define el build por
+El `Dockerfile` (en la raíz) es multietapa: compila el frontend (Node) y lo copia al runtime
+de FastAPI (Python), que lo sirve junto a la API. `railway.json` / `railway.toml` definen el build por
 Dockerfile y el healthcheck en `/health`.
 
 Como el repositorio es **público**, los CSV no se versionan (datos potencialmente

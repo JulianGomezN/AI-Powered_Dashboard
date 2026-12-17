@@ -164,23 +164,27 @@ de FastAPI (Python), que lo sirve junto a la API. `railway.json` / `railway.toml
 Dockerfile y el healthcheck en `/health`.
 
 Como el repositorio es **público**, los CSV no se versionan ni se incluyen en la imagen
-(datos potencialmente confidenciales). En su lugar se sirven desde un **volumen persistente
-de Railway** montado en `/data`, de modo que `DATA_DIR=/data/csv` los encuentra en runtime.
+(datos potencialmente confidenciales). En su lugar, al arrancar la app los **descarga desde
+una URL** (`DATA_URL`) hacia `DATA_DIR` si la carpeta está vacía. La descarga es idempotente
+(si ya hay CSV, no vuelve a bajarlos) y acepta un `.zip` con los CSV o un único `.csv`,
+incluido un enlace de Google Drive.
 
 Pasos:
 
-1. **Crear el servicio** en Railway desde el repo de GitHub (build por Dockerfile; lo
+1. **Subir los datos** a un enlace accesible: comprime la carpeta `csv/` en un `.zip` y
+   súbelo a Google Drive / un release de GitHub / S3, obteniendo una URL de descarga.
+2. **Crear el servicio** en Railway desde el repo de GitHub (build por Dockerfile; lo
    definen `railway.json` / `railway.toml`).
-2. **Variables de entorno** (Settings → Variables):
-   `GEMINI_API_KEY=<tu clave>`, `GEMINI_MODEL=gemini-1.5-flash`, `DATA_DIR=/data/csv`.
-3. **Crear un volumen** (Settings → Volumes → New Volume) con mount path `/data`.
-4. **Poblar el volumen** con los 201 CSV (una sola vez). Opciones:
-   - Con la CLI: `railway ssh` al servicio y copiar los archivos a `/data/csv`, o
-   - montar temporalmente un paso que descargue/copie los datos al volumen.
+3. **Variables de entorno** (Settings → Variables):
+   - `GEMINI_API_KEY=<tu clave>`
+   - `GEMINI_MODEL=gemini-1.5-flash`
+   - `DATA_DIR=/data/csv`
+   - `DATA_URL=<url del zip/csv>`
+4. **Deploy**. En el primer arranque la app descarga y descomprime los CSV en `DATA_DIR`.
 5. **Verificar**: `GET /health` debe devolver `data_points` > 0 (p. ej. 67141).
 
-El healthcheck espera 200 en `/health`. El primer deploy puede arrancar con el dashboard
-vacío hasta que el volumen tenga los CSV; tras poblarlo, reinicia el servicio.
+El healthcheck espera 200 en `/health`. Sin `DATA_URL` (y sin datos locales) la app arranca
+igual, pero con el dashboard vacío (`data_points: 0`).
 
 ---
 

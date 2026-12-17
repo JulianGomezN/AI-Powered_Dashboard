@@ -10,6 +10,7 @@ import logging
 import duckdb
 
 from app.core.config import Settings
+from app.services.data_fetch import ensure_data
 from app.services.data_loader import load_into_duckdb
 from app.services.metrics import MetricsService
 
@@ -23,6 +24,8 @@ class AppState:
         self.data_points: int = 0
 
     def initialize(self, settings: Settings) -> None:
+        # Si DATA_DIR está vacío y hay DATA_URL, descarga los CSV primero.
+        ensure_data(settings.data_path, settings.data_url or None)
         self.con = duckdb.connect(database=":memory:")
         self.data_points = load_into_duckdb(self.con, settings.data_path)
         self.metrics = MetricsService(self.con)

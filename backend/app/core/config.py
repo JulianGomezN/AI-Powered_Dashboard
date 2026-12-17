@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     data_dir: str = "./csv"
+    # URL opcional para descargar los CSV al arrancar si DATA_DIR está vacío
+    # (zip con los CSV, o un único CSV). Soporta enlaces de Google Drive.
+    data_url: str = ""
     llm_provider: str = "gemini"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-1.5-flash"

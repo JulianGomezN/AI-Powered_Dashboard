@@ -3,7 +3,6 @@
 El chatbot orquesta un ciclo de tool calling. Un proveedor debe:
 1. Recibir el mensaje del usuario + las definiciones de tools.
 2. Decidir si llama una tool (devolviendo nombre + argumentos) o responde texto.
-3. Recibir el resultado de la tool y producir la respuesta final en lenguaje natural.
 
 Mantener esta interfaz permite cambiar Gemini por OpenAI/Anthropic sin tocar la ruta.
 """
@@ -28,6 +27,14 @@ class LLMResult:
     tool_calls: list[ToolCall] = field(default_factory=list)
 
 
+class LLMQuotaExceeded(Exception):
+    """Cuota del proveedor agotada, con el tiempo de espera si está disponible."""
+
+    def __init__(self, retry_after_seconds: int | None = None) -> None:
+        super().__init__("Se agotó la cuota del proveedor de LLM.")
+        self.retry_after_seconds = retry_after_seconds
+
+
 class LLMProvider(ABC):
     @property
     @abstractmethod
@@ -36,11 +43,7 @@ class LLMProvider(ABC):
 
     @abstractmethod
     def propose_tool_calls(self, user_message: str, tool_definitions: list[dict]) -> LLMResult:
-        """Primer turno: decidir qué tools llamar (o responder directamente)."""
-
-    @abstractmethod
-    def finalize(self, user_message: str, tool_results: list[dict]) -> str:
-        """Segundo turno: redactar la respuesta final usando los resultados de las tools."""
+        """Decidir qué tools llamar o responder directamente."""
 
 
 SYSTEM_PROMPT = (

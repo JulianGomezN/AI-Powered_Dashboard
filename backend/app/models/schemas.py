@@ -70,3 +70,4 @@ class ChatOut(BaseModel):
 class ErrorOut(BaseModel):
     error: str
     detail: str | None = None
+    retry_after: int | None = None

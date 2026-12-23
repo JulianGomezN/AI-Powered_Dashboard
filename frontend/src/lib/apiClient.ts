@@ -1,12 +1,21 @@
 // Cliente de API tipado. Las rutas son relativas: en dev las proxya Vite,
 // en producción las sirve el mismo FastAPI.
 
-import type { ChatResponse, Drops, Health, Summary, Timeseries } from '../types/api';
+import type {
+  ApiErrorResponse,
+  ChatResponse,
+  Drops,
+  Health,
+  Summary,
+  Timeseries,
+} from '../types/api';
 
 export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public code: string | null = null,
+    public retryAfter: number | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -22,13 +31,28 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!resp.ok) {
     let detail = `Error ${resp.status}`;
+    let code: string | null = null;
+    let retryAfter: number | null = null;
     try {
-      const body = (await resp.json()) as { detail?: unknown };
+      const body = (await resp.json()) as Partial<ApiErrorResponse>;
       if (typeof body.detail === 'string') detail = body.detail;
+      if (typeof body.error === 'string') code = body.error;
+      if (
+        typeof body.retry_after === 'number' &&
+        Number.isFinite(body.retry_after) &&
+        body.retry_after >= 0
+      ) {
+        retryAfter = Math.ceil(body.retry_after);
+      }
     } catch {
       // respuesta sin cuerpo JSON
     }
-    throw new ApiError(detail, resp.status);
+    if (retryAfter === null) {
+      const header = resp.headers.get('Retry-After');
+      const seconds = header === null ? Number.NaN : Number(header);
+      if (Number.isFinite(seconds) && seconds >= 0) retryAfter = Math.ceil(seconds);
+    }
+    throw new ApiError(detail, resp.status, code, retryAfter);
   }
   return (await resp.json()) as T;
 }

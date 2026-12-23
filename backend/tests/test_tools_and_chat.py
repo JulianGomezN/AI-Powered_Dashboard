@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.llm.provider import LLMProvider, LLMResult
+from app.llm.provider import LLMProvider, LLMResult, ToolCall
 from app.services.chat_service import ChatService
 from app.services.metrics import MetricsService
 from app.services.tools import execute_tool
@@ -34,8 +34,30 @@ class _NoLLM(LLMProvider):
     def propose_tool_calls(self, user_message, tool_definitions) -> LLMResult:
         return LLMResult()
 
+
+class _ToolSelectingLLM(LLMProvider):
+    def __init__(self) -> None:
+        self.finalize_calls = 0
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    def propose_tool_calls(self, user_message, tool_definitions) -> LLMResult:
+        return LLMResult(tool_calls=[ToolCall(name="get_summary", arguments={})])
+
     def finalize(self, user_message, tool_results) -> str:
-        return ""
+        self.finalize_calls += 1
+        return "respuesta del LLM"
+
+
+class _DirectAnswerLLM(LLMProvider):
+    @property
+    def available(self) -> bool:
+        return True
+
+    def propose_tool_calls(self, user_message, tool_definitions) -> LLMResult:
+        return LLMResult(answer="respuesta directa")
 
 
 def test_tool_get_summary_ok(metrics):
@@ -66,6 +88,28 @@ def test_fallback_summary_question(metrics):
     assert out["llm_used"] is False
     assert out["tool_calls_usados"][0]["tool"] == "get_summary"
     assert "300" in out["answer"]
+
+
+def test_tool_results_are_formatted_without_a_second_llm_call(metrics):
+    provider = _ToolSelectingLLM()
+    svc = ChatService(provider=provider, metrics=metrics)
+
+    out = svc.answer("¿cuál es el máximo de tiendas visibles?")
+
+    assert out["llm_used"] is True
+    assert out["tool_calls_usados"][0]["tool"] == "get_summary"
+    assert "300" in out["answer"]
+    assert provider.finalize_calls == 0
+
+
+def test_direct_llm_answer_is_preserved(metrics):
+    svc = ChatService(provider=_DirectAnswerLLM(), metrics=metrics)
+
+    out = svc.answer("hola")
+
+    assert out["answer"] == "respuesta directa"
+    assert out["llm_used"] is True
+    assert out["tool_calls_usados"] == []
 
 
 def test_fallback_drops_question_with_spanish_date(metrics):

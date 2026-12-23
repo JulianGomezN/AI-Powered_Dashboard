@@ -9,6 +9,11 @@ interface Message {
   meta?: string;
 }
 
+interface ChatError {
+  message: string;
+  retryAfter: number | null;
+}
+
 const SUGGESTIONS = [
   '¿Cuál fue el máximo de tiendas visibles el 2 de febrero?',
   '¿Hubo caídas el 9 de febrero?',
@@ -19,7 +24,7 @@ export function Chat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ChatError | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const send = async (text: string) => {
@@ -41,7 +46,11 @@ export function Chat() {
       setMessages((m) => [...m, { role: 'assistant', text: resp.answer, meta }]);
       requestAnimationFrame(() => listRef.current?.scrollTo(0, listRef.current.scrollHeight));
     } catch (err: unknown) {
-      setError(err instanceof ApiError ? err.message : 'Error desconocido');
+      setError(
+        err instanceof ApiError
+          ? { message: err.message, retryAfter: err.retryAfter }
+          : { message: 'Error desconocido', retryAfter: null },
+      );
     } finally {
       setLoading(false);
     }
@@ -86,7 +95,13 @@ export function Chat() {
         {loading && <p className="text-sm text-slate-400">Pensando…</p>}
       </div>
 
-      {error && <p className="px-4 pb-2 text-xs text-red-600">{error}</p>}
+      {error && (
+        <p role="alert" className="px-4 pb-2 text-xs text-red-600">
+          {error.message}
+          {error.retryAfter !== null &&
+            ` Puedes intentarlo de nuevo en aproximadamente ${error.retryAfter} segundos.`}
+        </p>
+      )}
 
       <form
         onSubmit={(e) => {

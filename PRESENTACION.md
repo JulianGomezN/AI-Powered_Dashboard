@@ -11,8 +11,9 @@ Guion para la presentación al equipo de tech (~5–8 min + demo).
 - Mostrar la gráfica de exploración: patrón diario tipo campana, picos 4.5M–6.2M.
 
 ## 2. Herramientas de AI usadas
-- **Google Gemini `gemini-1.5-flash`** para el chatbot: gratis, *function calling* nativo,
-  buena calidad. Detrás de una interfaz `LLMProvider` para poder cambiarlo.
+- **Google Gemini `gemini-3.8-flash`** para el chatbot: *function calling* nativo, detrás de
+  una interfaz `LLMProvider` para poder cambiarlo. Tras ejecutar las tools, la respuesta se
+  formatea de forma determinista para reducir llamadas.
 - **Asistente de código** durante el desarrollo (scaffolding, tests, refactors).
 
 ## 3. Cómo las usé (lo importante)

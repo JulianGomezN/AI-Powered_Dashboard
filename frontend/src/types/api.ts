@@ -50,3 +50,9 @@ export interface ChatResponse {
   tool_calls_usados: ToolCallInfo[];
   llm_used: boolean;
 }
+
+export interface ApiErrorResponse {
+  error: string;
+  detail: string | null;
+  retry_after?: number | null;
+}

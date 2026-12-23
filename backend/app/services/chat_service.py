@@ -3,7 +3,7 @@
 Flujo:
 1. El LLMProvider propone tool calls (o responde directo).
 2. Se ejecutan las tools contra la capa de métricas (cifras reales).
-3. El LLM redacta la respuesta final con esas cifras.
+3. Las respuestas a tools se formatean de forma determinista con esas cifras.
 
 Fallback (sin API key o si el LLM falla): heurística ligera que elige una tool por
 palabras clave y responde con las cifras de forma determinista. Garantiza que la demo
@@ -62,10 +62,6 @@ class ChatService:
                     res = execute_tool(self._metrics, call.name, call.arguments)
                     tool_calls_info.append({"tool": call.name, "arguments": call.arguments})
                     results.append({"tool": call.name, "result": res})
-                final = self._provider.finalize(message, results)
-                if final.strip():
-                    return {"answer": final, "tool_calls_usados": tool_calls_info, "llm_used": True}
-                # Si el LLM no redactó, caer al formateo determinista.
                 return {
                     "answer": self._format_results(results),
                     "tool_calls_usados": tool_calls_info,

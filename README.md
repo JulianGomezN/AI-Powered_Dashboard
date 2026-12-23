@@ -147,7 +147,7 @@ Ver `.env.example`. Resumen:
 | `DATA_DIR` | `./csv` | Carpeta con los CSV |
 | `LLM_PROVIDER` | `gemini` | Proveedor de LLM |
 | `GEMINI_API_KEY` | *(vacío)* | Clave de Gemini. Vacío → fallback determinista |
-| `GEMINI_MODEL` | `gemini-1.5-flash` | Modelo |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Modelo |
 | `CHAT_MAX_MESSAGE_CHARS` | `500` | Límite de longitud del mensaje de chat |
 | `CHAT_RATE_LIMIT_PER_MINUTE` | `20` | Rate limit por IP |
 | `DROP_THRESHOLD_DEFAULT` | `0.05` | Umbral de caída por defecto |
@@ -177,7 +177,7 @@ Pasos:
    definen `railway.json` / `railway.toml`).
 3. **Variables de entorno** (Settings → Variables):
    - `GEMINI_API_KEY=<tu clave>`
-   - `GEMINI_MODEL=gemini-1.5-flash`
+   - `GEMINI_MODEL=gemini-3.8-flash`
    - `DATA_DIR=/data/csv`
    - `DATA_URL=<url del zip/csv>`
 4. **Deploy**. En el primer arranque la app descarga y descomprime los CSV en `DATA_DIR`.
@@ -199,7 +199,7 @@ Enfocadas en lo crítico (`backend/tests/`):
   tool por palabras clave y responde "no hay datos" cuando corresponde.
 
 ```bash
-cd backend && pytest -q    # 21 tests
+cd backend && pytest -q
 ```
 
 ---
@@ -209,8 +209,12 @@ cd backend && pytest -q    # 21 tests
 - **DuckDB en memoria:** rápido para agregaciones analíticas sobre ~67k puntos, cero
   infraestructura, SQL expresivo. Se repuebla al arranque.
 - **Un solo servicio:** FastAPI sirve el build de React → despliegue y CORS simples.
-- **Gemini `gemini-1.5-flash`:** tier gratuito, *function calling* nativo, buena calidad;
-  detrás de interfaz para poder sustituirlo.
+- **Gemini `gemini-3.8-flash`:** *function calling* nativo; modelo configurable con
+  `GEMINI_MODEL`. Tras ejecutar las tools, el backend responde con el formateo determinista
+  para reducir llamadas.
 - **Fallback sin LLM:** la demo funciona aunque no haya clave, y nunca se inventan cifras.
+- **Cuota de Gemini:** un 429 de cuota se comunica explícitamente, con `Retry-After` si
+  Google proporciona una espera. Los límites de uso dependen de la cuota y facturación del
+  proyecto en Google; la aplicación no puede aumentarlos.
 - **Timestamps como texto → cast en SQL:** evita marshalling lento de datetimes tz-aware al
   cargar, manteniendo arranque rápido (importa para el healthcheck de Railway).

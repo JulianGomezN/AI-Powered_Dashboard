@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     data_url: str = ""
     llm_provider: str = "gemini"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-1.5-flash"
+    gemini_model: str = "gemini-3.8-flash"
     chat_max_message_chars: int = 500
     chat_rate_limit_per_minute: int = 20
     drop_threshold_default: float = 0.05
